@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ferretería - Inventario MongoDB Atlas</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f4f6f9; color: #222; margin: 0; padding: 24px; }
+    .contenedor { max-width: 1000px; margin: 0 auto; background: #fff; border: 1px solid #dcdcdc; border-radius: 8px; padding: 24px; }
+    h1 { margin-top: 0; color: #1f3a52; }
+    form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 20px; background: #f9fbfc; padding: 16px; border: 1px solid #e2e8f0; border-radius: 6px; }
+    input, button { padding: 9px 10px; border-radius: 4px; border: 1px solid #cbd5e1; font-size: 14px; }
+    button { cursor: pointer; background: #1f6feb; color: #fff; border: none; font-weight: bold; transition: 0.2s; }
+    button:hover { background: #1558b0; }
+    .btn-cancelar { background: #64748b; }
+    .btn-eliminar { background: #dc2626; padding: 6px 10px; font-size: 12px; }
+    .btn-editar { background: #0d9488; padding: 6px 10px; font-size: 12px; margin-right: 4px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; background: #fff; }
+    th, td { border: 1px solid #e2e8f0; padding: 10px; text-align: left; font-size: 14px; }
+    th { background: #eef2f6; color: #1f3a52; }
+    .toast-container { position: fixed; top: 20px; right: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 10px; }
+    .toast { position: relative; overflow: hidden; display: flex; align-items: center; gap: 10px; padding: 13px 16px; border-radius: 8px; color: #fff; font-size: 14px; font-weight: bold; box-shadow: 0 10px 25px rgba(15, 23, 42, 0.18); animation: entrada 0.35s ease forwards; }
+    .toast.saliendo { animation: salida 0.3s ease forwards; }
+    .toast-exito { background: linear-gradient(135deg, #16a34a, #15803d); }
+    .toast-editar { background: linear-gradient(135deg, #0284c7, #0369a1); }
+    .toast-eliminar { background: linear-gradient(135deg, #dc2626, #b91c1c); }
+    .toast-error { background: linear-gradient(135deg, #d97706, #b45309); }
+    .toast-barra { position: absolute; bottom: 0; left: 0; height: 3px; width: 100%; background: rgba(255,255,255,0.65); transform-origin: left; animation: barra 2.8s linear forwards; }
+    @keyframes entrada { from { opacity: 0; transform: translateX(40px); } to { opacity: 1; transform: translateX(0); } }
+    @keyframes salida { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(45px); } }
+    @keyframes barra { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+  </style>
+</head>
+<body>
+  <div class="toast-container" id="toastContainer"></div>
+  <div class="contenedor">
+    <h1>INVENTARIO DE FERRETERÍA</h1>
+    <form id="formProducto">
+      <input type="hidden" id="productoId" />
+      <input type="text" id="codigo" placeholder="Código (ej. FER-001)" required />
+      <input type="text" id="nombre" placeholder="Nombre del producto" required />
+      <input type="text" id="categoria" placeholder="Categoría (ej. Eléctricas)" required />
+      <input type="text" id="marca" placeholder="Marca (ej. Truper)" required />
+      <input type="number" step="0.01" id="precio" placeholder="Precio ($)" required />
+      <input type="number" id="stock" placeholder="Stock (unidades)" required />
+      <input type="text" id="ubicacion" placeholder="Ubicación (ej. Pasillo A)" />
+      <button type="submit" id="btnGuardar">Guardar Producto</button>
+      <button type="button" class="btn-cancelar" id="btnCancelar" style="display:none;">Cancelar</button>
+    </form>
+    <table>
+      <thead>
+        <tr>
+          <th>Código</th><th>Nombre</th><th>Categoría</th><th>Marca</th><th>Precio</th><th>Stock</th><th>Ubicación</th><th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody id="tablaProductos"></tbody>
+    </table>
+  </div>
+  <script>
+    const API_URL = '/api/productos';
+    const form = document.getElementById('formProducto');
+    const tabla = document.getElementById('tablaProductos');
+    const btnCancelar = document.getElementById('btnCancelar');
+    const btnGuardar = document.getElementById('btnGuardar');
+    const toastContainer = document.getElementById('toastContainer');
+    const esc = (t) => String(t).replace(/'/g, "\\'").replace(/"/g, '&quot;');
+
+    function mostrarNotificacion(mensaje, tipo = 'exito') {
+      const iconos = { exito: '✓', editar: '✎', eliminar: '🗑', error: '!' };
+      const toast = document.createElement('div');
+      toast.className = `toast toast-${tipo}`;
+      toast.innerHTML = `<span>${iconos[tipo] || '✓'}</span><span>${mensaje}</span><div class="toast-barra"></div>`;
+      toastContainer.appendChild(toast);
+      setTimeout(() => {
+        toast.classList.add('saliendo');
+        toast.addEventListener('animationend', () => toast.remove(), { once: true });
+      }, 2800);
+    }
+
+    async function cargarProductos() {
+      const productos = await (await fetch(API_URL)).json();
+      tabla.innerHTML = productos.map((p) => `
+        <tr>
+          <td>${p.codigo}</td><td>${p.nombre}</td><td>${p.categoria}</td><td>${p.marca}</td>
+          <td>$${Number(p.precio).toFixed(2)}</td><td>${p.stock}</td><td>${p.ubicacion || '-'}</td>
+          <td>
+            <button class="btn-editar" onclick="editarProducto('${p._id}','${esc(p.codigo)}','${esc(p.nombre)}','${esc(p.categoria)}','${esc(p.marca)}',${p.precio},${p.stock},'${esc(p.ubicacion || '')}')">Editar</button>
+            <button class="btn-eliminar" onclick="eliminarProducto('${p._id}')">Eliminar</button>
+          </td>
+        </tr>`).join('');
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = document.getElementById('productoId').value;
+      const esEdicion = Boolean(id);
+      const payload = {
+        codigo: document.getElementById('codigo').value.trim(),
+        nombre: document.getElementById('nombre').value.trim(),
+        categoria: document.getElementById('categoria').value.trim(),
+        marca: document.getElementById('marca').value.trim(),
+        precio: Number(document.getElementById('precio').value),
+        stock: Number(document.getElementById('stock').value),
+        ubicacion: document.getElementById('ubicacion').value.trim() || 'Almacén General'
+      };
+      const res = await fetch(esEdicion ? `${API_URL}/${id}` : API_URL, {
+        method: esEdicion ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) return mostrarNotificacion(data.mensaje || 'Error al guardar el producto', 'error');
+      limpiarFormulario();
+      await cargarProductos();
+      mostrarNotificacion(esEdicion ? 'Cambios guardados' : 'Agregado exitosamente', esEdicion ? 'editar' : 'exito');
+    });
+
+    window.editarProducto = (id, codigo, nombre, categoria, marca, precio, stock, ubicacion) => {
+      document.getElementById('productoId').value = id;
+      document.getElementById('codigo').value = codigo;
+      document.getElementById('nombre').value = nombre;
+      document.getElementById('categoria').value = categoria;
+      document.getElementById('marca').value = marca;
+      document.getElementById('precio').value = precio;
+      document.getElementById('stock').value = stock;
+      document.getElementById('ubicacion').value = ubicacion;
+      btnGuardar.textContent = 'Actualizar Producto';
+      btnCancelar.style.display = 'inline-block';
+    };
+
+    window.eliminarProducto = async (id) => {
+      if (!confirm('¿Seguro que deseas eliminar este producto?')) return;
+      const res = await fetch(`${API_URL}/${id}`, { method: 'DELETE' });
+      if (!res.ok) return mostrarNotificacion('Error al eliminar el producto', 'error');
+      await cargarProductos();
+      mostrarNotificacion('Eliminado exitosamente', 'eliminar');
+    };
+
+    function limpiarFormulario() {
+      form.reset();
+      document.getElementById('productoId').value = '';
+      btnGuardar.textContent = 'Guardar Producto';
+      btnCancelar.style.display = 'none';
+    }
+
+    btnCancelar.addEventListener('click', limpiarFormulario);
+    cargarProductos();
+  </script>
+</body>
+</html>
